@@ -255,7 +255,16 @@ class TricountAPIBackend(TricountBackend):
         token = self._token()
 
         if self._client is None:
-            client = self._TricountAPI(self._credenciais())
+            # User-Agent: a lib (>= 0.1.5) resolve argumento > env var
+            # TRICOUNT_USER_AGENT > default embutido, uma vez por construção do
+            # client (não no import). Passamos o valor de `settings` porque o
+            # pydantic-settings lê o `.env` sem exportar para `os.environ` — sem
+            # isso, o override local via `.env` seria ignorado em silêncio.
+            # `None` cai no env var/default da lib. Nunca fixar o header aqui:
+            # é ele que um 422 "Please update your app" pede para trocar.
+            client = self._TricountAPI(
+                self._credenciais(), user_agent=settings.tricount_user_agent
+            )
             self._aplicar_timeout(client)
             with self._erros_traduzidos("autenticar no Tricount"):
                 try:

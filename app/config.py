@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     tricount_token: Optional[str] = None  # tXXXXX do link tricount.com/tXXXXX
     tricount_credentials_json: Optional[str] = None
     tricount_timeout_seconds: float = 8.0
+    # User-Agent que a lib manda à API. Vazio/None = default da `tricount-api`.
+    # Existe para responder a um 422 "Please update your app" sem rebuild:
+    # o backend rejeita versões antigas do app Android. Lido aqui (e não só
+    # pela lib via os.environ) para que também funcione vindo do `.env`.
+    tricount_user_agent: Optional[str] = None
 
 
 settings = Settings()

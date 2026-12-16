@@ -125,7 +125,7 @@ def importar_lib():
         sys.exit(
             "ERRO: a lib `tricount-api` não está instalada neste interpretador.\n"
             f"       (interpretador atual: {sys.executable})\n"
-            "       Instale com: .venv/bin/pip install 'tricount-api==0.1.2'\n"
+            "       Instale com: .venv/bin/pip install 'tricount-api==0.1.5'\n"
             "       Obs.: o pacote no PyPI é `tricount-api`, mas o módulo importável\n"
             "       chama-se `tricount` (sem sufixo)."
         )
