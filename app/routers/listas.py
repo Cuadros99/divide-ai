@@ -19,6 +19,7 @@ from app.models import (
     ListaPessoa,
     ListaTricount,
     Pessoa,
+    PessoaTricount,
 )
 from app.storage import get_storage
 from app.tricount.service import (
@@ -27,6 +28,8 @@ from app.tricount.service import (
     envio_em_voo,
     envio_pendente,
     hash_rateio,
+    pagador_efetivo,
+    pagador_travado,
 )
 
 router = APIRouter()
@@ -187,6 +190,34 @@ def _rateio_context(
         "envio_tricount_divergente": _envio_tricount_divergente(
             session, envio_tricount, totais
         ),
+    }
+
+
+def _pagador_context(
+    lista: Lista, session: Session, todas_pessoas: list[Pessoa], erro: str | None = None
+) -> dict:
+    """Contexto de `_tricount_pagador.html` (seletor do pagador da despesa no Tricount).
+
+    Fica fora do `_rateio_context` de propósito: o bloco mora em split.html, FORA do
+    `#rateio-container`, porque o pagador não depende de quem participa da lista. Assim os
+    swaps HTMX de toggle não pagam os 2 RTTs extras (envio + vínculo) contra o Turso — o
+    custo fica só no render da página inteira e no POST do próprio seletor.
+
+    O envio é lido aqui mesmo com a lista em `rascunho`: depois de reabrir uma lista já
+    lançada a linha `ok` continua lá, e o seletor tem de continuar travado.
+    """
+    envio = session.get(ListaTricount, lista.id)
+    pagador = pagador_efetivo(session, lista)
+    dono = next((p for p in todas_pessoas if p.is_dono), None)
+    return {
+        "lista_id": lista.id,
+        "pessoas_pagador": todas_pessoas,
+        "pagador": pagador,
+        "dono": dono,
+        "pagador_sem_vinculo": pagador is not None
+        and session.get(PessoaTricount, pagador.id) is None,
+        "pagador_travado": pagador_travado(envio),
+        "pagador_erro": erro,
     }
 
 
@@ -370,6 +401,8 @@ def rateio_lista(
     # o usuário continua na tela de rateio, que é onde ele resolve o problema.
     ctx = _rateio_context(lista_id, session)
     ctx["erro"] = erro
+    if settings.tricount_enabled and ctx["lista"]:
+        ctx.update(_pagador_context(ctx["lista"], session, ctx["todas_pessoas"]))
     return templates.TemplateResponse(request, "split.html", ctx)
 
 
@@ -502,3 +535,55 @@ def reenviar_tricount(lista_id: int, session: Session = Depends(get_session)):
             ctx = _totais_context(lista_id, session)
             enviar_despesa(session, lista, ctx["totais"])
     return RedirectResponse(f"/listas/{lista_id}/rateio", status_code=303)
+
+
+# HTMX (como os toggles da tela): o `<select>` posta no `change` e o partial volta inteiro
+# no lugar (outerHTML). Recusa = 200 com a mensagem no partial, não 4xx: o htmx não faz
+# swap em resposta de erro e o usuário ficaria sem feedback (mesmo padrão dos vínculos em
+# Pessoas).
+@router.post("/listas/{lista_id}/tricount/pagador")
+def definir_pagador(
+    lista_id: int,
+    request: Request,
+    pagador_id: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    if not settings.tricount_enabled:  # kill switch: sem integração, sem seletor
+        raise HTTPException(status_code=404)
+    lista = session.get(Lista, lista_id)
+    if not lista:
+        raise HTTPException(status_code=404)
+    todas_pessoas = session.exec(select(Pessoa).order_by(Pessoa.id)).all()
+
+    def _responder(erro: str | None = None):
+        return templates.TemplateResponse(
+            request,
+            "_tricount_pagador.html",
+            _pagador_context(lista, session, todas_pessoas, erro=erro),
+        )
+
+    # Guard de servidor (a autoridade; o select desabilitado é só conveniência): depois
+    # de lançada (ou em voo) a despesa já tem pagador no Tricount, e trocar aqui deixaria
+    # o app mentindo sobre ela.
+    if pagador_travado(session.get(ListaTricount, lista_id)):
+        return _responder(
+            "A despesa já foi lançada no Tricount; o pagador não pode mais ser alterado."
+        )
+
+    escolhido: int | None = None
+    if pagador_id.strip():
+        try:
+            escolhido = int(pagador_id)
+        except ValueError:
+            return _responder("Pessoa inválida.")
+        if not any(p.id == escolhido for p in todas_pessoas):
+            return _responder("Essa pessoa não existe mais. Recarregue a página.")
+        # Escolher o dono grava `None`, não o id dele: `None` é "o dono da conta" e segue
+        # o `is_dono` se um dia o dono mudar, em vez de congelar a pessoa de hoje.
+        if any(p.id == escolhido and p.is_dono for p in todas_pessoas):
+            escolhido = None
+
+    lista.pagador_id = escolhido
+    session.add(lista)
+    session.commit()
+    return _responder()

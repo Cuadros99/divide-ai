@@ -47,7 +47,7 @@ tela de rateio já mostra, sem ninguém redigitar nada no app do Tricount.
 
 | Tema | Decisão |
 |---|---|
-| Pagador | fixo por conta — a `Pessoa` com `is_dono=True`. Hoje há um login só; quando existirem várias contas, cada conta tem seu dono padrão e o `is_dono` passa a ser escopado por conta sem mexer nesta integração. **Nada de env var para pagador.** |
+| Pagador | ~~fixo por conta~~ **(revisto em 2026-12: agora é por lista, `Lista.pagador_id`, com o dono como default — ver `plans/pagador-por-lista.md`)** — a `Pessoa` com `is_dono=True`. Hoje há um login só; quando existirem várias contas, cada conta tem seu dono padrão e o `is_dono` passa a ser escopado por conta sem mexer nesta integração. **Nada de env var para pagador.** |
 | Vínculo pessoa↔membro | dropdown na tela de Pessoas, membros buscados ao vivo do tricount |
 | Falha ao enviar | **fail-open**: a lista conclui normalmente, o erro é persistido, a tela mostra aviso + botão "Reenviar ao Tricount" |
 | Credenciais do device | JSON no **Secret Manager** → env var → materializado em `/tmp` no primeiro uso |
@@ -240,6 +240,8 @@ Recebe os `totais` já calculados (evita import circular com `app.routers.listas
 4. Resolve vínculos: `session.get(PessoaTricount, pessoa.id)` por participante. Faltando →
    `status="erro"`, `erro="Sem vínculo no Tricount: Ana, Bruno"`, retorna.
 5. Resolve o pagador: `select(Pessoa).where(Pessoa.is_dono == True)` → seu `PessoaTricount`.
+   *(Atualizado: agora `pagador_efetivo(session, lista)` — `Lista.pagador_id` ou, se nulo, o
+   dono; ver `plans/pagador-por-lista.md`.)*
    Faltando → mesmo tratamento. Semântica do Tricount: o pagador paga o `amount` inteiro e a
    própria cota dele está dentro das `allocations`.
 6. **Reivindica o slot antes da chamada:** upsert `status="enviando"`, `tentativas += 1`,

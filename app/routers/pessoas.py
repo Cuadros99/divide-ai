@@ -4,12 +4,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlmodel import Session, select
+from sqlmodel import Session, select, update
 
 from app.config import settings
 from app.constants import CORES
 from app.db import get_session
-from app.models import ItemParticipante, ListaPessoa, Pessoa, PessoaTricount
+from app.models import ItemParticipante, Lista, ListaPessoa, Pessoa, PessoaTricount
 from app.tricount.base import MembroTricount, TricountError
 
 router = APIRouter(prefix="/pessoas", tags=["pessoas"])
@@ -219,6 +219,11 @@ def excluir(pessoa_id: int, session: Session = Depends(get_session)):
         vinculo = session.get(PessoaTricount, pessoa_id)
         if vinculo:
             session.delete(vinculo)
+        # Listas em que ela era a pagadora voltam ao default (`None` = o dono), em vez de
+        # bloquear a exclusão: é o mesmo tratamento das outras referências acima (limpar à
+        # mão, sem cascade). Lista já lançada não é afetada no Tricount — a despesa lá já
+        # tem o pagador gravado; só a tela passa a mostrar o dono.
+        session.exec(update(Lista).where(Lista.pagador_id == pessoa_id).values(pagador_id=None))
         session.delete(pessoa)
         session.commit()
     return RedirectResponse("/pessoas", status_code=303)

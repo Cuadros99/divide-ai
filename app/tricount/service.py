@@ -112,6 +112,38 @@ def envio_pendente(envio: ListaTricount | None) -> bool:
     return _agora() - atualizado > GRACE_ENVIANDO
 
 
+def pagador_efetivo(session: Session, lista: Lista) -> Pessoa | None:
+    """Quem paga a despesa desta lista no Tricount: `lista.pagador_id` ou, se nulo, o dono.
+
+    Fonte única da regra, usada pelo envio e pela tela. `pagador_id` nulo é o default
+    (listas antigas e quem nunca mexeu no seletor) e significa "o dono da conta" — por isso
+    não houve backfill na migração. Se o id apontar para uma pessoa que não existe mais
+    (o SQLite não impõe FK por padrão), cai no dono em vez de quebrar; a exclusão de pessoa
+    já zera o campo, então isso é só rede de segurança.
+
+    Devolve `None` só quando não há pagador escolhido nem dono cadastrado.
+    """
+    if lista.pagador_id is not None:
+        pagador = session.get(Pessoa, lista.pagador_id)
+        if pagador is not None:
+            return pagador
+    return session.exec(select(Pessoa).where(Pessoa.is_dono == True)).first()  # noqa: E712
+
+
+def pagador_travado(envio: ListaTricount | None) -> bool:
+    """True quando o pagador da lista não pode mais mudar.
+
+    Trava com a despesa lançada (`ok`) ou em voo (`enviando` recente): trocar o pagador
+    depois disso exigiria editar ou duplicar a despesa que já existe no Tricount, e isso
+    está fora de escopo. Com `erro` (ou `enviando` vencido, que a UI trata como pendente)
+    a troca é livre, e o "Reenviar" usa o pagador novo — `_enviar` relê o pagador a cada
+    tentativa, nada fica em cache na linha `ListaTricount`.
+    """
+    if envio is None:
+        return False
+    return envio.status == "ok" or envio_em_voo(envio)
+
+
 def _devedores(totais: list[tuple[Pessoa, float]]) -> list[tuple[Pessoa, float]]:
     """Só quem deve algo entra na despesa: `valor > 0` tira de cena o participante
     da lista que não ficou com nenhum item."""
@@ -271,25 +303,30 @@ def _enviar(
             "Nada a lançar: todas as cotas ficaram em R$ 0,00 depois do arredondamento.",
         )
 
-    # Passo 5: pagador fixo por conta — a pessoa marcada como dono. Nada de env var:
-    # quando existirem várias contas, `is_dono` passa a ser escopado por conta e
-    # esta integração não muda.
-    dono = session.exec(select(Pessoa).where(Pessoa.is_dono == True)).first()  # noqa: E712
-    if dono is None:
+    # Passo 5: pagador escolhido na lista (`Lista.pagador_id`) ou, se nenhum, o dono da
+    # conta. Relido do banco a cada tentativa (inclusive no "Reenviar"), então trocar o
+    # pagador depois de um `erro` vale para o próximo envio.
+    pagador = pagador_efetivo(session, lista)
+    if pagador is None:
         return _registrar_erro(
             session,
             lista_id,
             "Nenhuma pessoa está marcada como dono da conta para pagar a despesa.",
         )
-    vinculo_dono = session.get(PessoaTricount, dono.id)
-    if vinculo_dono is None:
+    vinculo_pagador = session.get(PessoaTricount, pagador.id)
+    if vinculo_pagador is None:
         return _registrar_erro(
-            session, lista_id, f"Sem vínculo no Tricount: {dono.nome} (pagador)"
+            session, lista_id, f"Sem vínculo no Tricount: {pagador.nome} (pagador)"
         )
-    # O dono pode não ser participante desta lista: isso não é erro. Ele paga o
+    # O pagador pode não ser participante desta lista: isso não é erro. Ele paga o
     # total e só aparece nas alocações se tiver cota — é a semântica do Tricount
     # (o pagador paga o `amount` inteiro e a cota dele está dentro do split).
 
+    # O pagador fica FORA do `rateio_hash` de propósito: o hash só compara a divisão
+    # (aviso "a divisão mudou depois do lançamento"), e o pagador é travado depois do
+    # envio `ok` (`pagador_travado`), então não tem como divergir do que foi lançado.
+    # Incluí-lo mudaria o formato do hash e faria toda lista já lançada parecer
+    # divergente.
     rateio_hash = hash_rateio(alocacoes)
     amount_centavos = sum(a.valor_centavos for a in alocacoes)
 
@@ -328,7 +365,7 @@ def _enviar(
     try:
         despesa = get_tricount().criar_despesa(
             descricao=lista.nome,
-            pagador_uuid=vinculo_dono.membro_uuid,
+            pagador_uuid=vinculo_pagador.membro_uuid,
             alocacoes=alocacoes,
         )
     except TricountError as exc:

@@ -17,6 +17,10 @@ class Lista(SQLModel, table=True):
     criado_em: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     status: str = "rascunho"  # rascunho | concluida
     total_nota_extraido: Optional[float] = None  # total impresso na nota, lido pelo LLM (para conferência)
+    # Quem paga a despesa no Tricount. `None` = o dono da conta (`Pessoa.is_dono`): assim
+    # as listas que já existiam mantêm o comportamento antigo sem backfill. Resolva sempre
+    # via `app.tricount.service.pagador_efetivo`, nunca lendo o campo direto.
+    pagador_id: Optional[int] = Field(default=None, foreign_key="pessoa.id")
 
 
 class Foto(SQLModel, table=True):

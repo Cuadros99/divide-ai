@@ -1,0 +1,56 @@
+{% import "_icons.html" as icons %}
+{#
+  Seletor do pagador da despesa no Tricount, por lista. Incluído por split.html FORA do
+  #rateio-container (o pagador não depende dos participantes, então os toggles não precisam
+  re-renderizá-lo) e devolvido pelo POST /listas/{id}/tricount/pagador. Raiz com o id: o
+  swap é outerHTML, então o partial tem de se re-identificar.
+
+  Travado depois que a despesa foi lançada (ou está em voo): `pagador_travado` vem pronto do
+  router; o servidor recusa o POST do mesmo jeito, o `disabled` é só conveniência.
+#}
+<div id="tricount-pagador" class="card participantes-card" style="margin-top:16px">
+  <div class="participantes-card__header">
+    {{ icons.icon('coin', 16) }}
+    <strong>Quem pagou (Tricount)</strong>
+  </div>
+
+  {% if pessoas_pagador %}
+  <div class="totais-row">
+    <span class="totais-nome">Pagador</span>
+    <select name="pagador_id"
+            aria-label="Pagador da despesa no Tricount"
+            hx-post="/listas/{{ lista_id }}/tricount/pagador"
+            hx-trigger="change"
+            hx-target="#tricount-pagador"
+            hx-swap="outerHTML"
+            {{ 'disabled' if pagador_travado else '' }}>
+      {% if not pagador %}
+      <option value="" selected>— escolha —</option>
+      {% endif %}
+      {% for p in pessoas_pagador %}
+      <option value="{{ p.id }}"{% if pagador and pagador.id == p.id %} selected{% endif %}>{{ p.nome }}{% if p.is_dono %} (padrão){% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% else %}
+  <p class="empty-state">Cadastre uma pessoa para escolher quem pagou.</p>
+  {% endif %}
+
+  {% if pagador_erro %}
+  <div class="totais-row erro">
+    {{ icons.icon('alert-triangle', 16) }}
+    <span class="totais-nome">{{ pagador_erro }}</span>
+  </div>
+  {% endif %}
+
+  {% if pagador_sem_vinculo %}
+  {# Mesmo texto do erro que o envio grava, para o usuário reconhecer o problema antes de concluir. #}
+  <p class="tricount-status__aviso">{{ icons.icon('alert-triangle', 14) }} Sem vínculo no Tricount: {{ pagador.nome }} (pagador). <a href="/pessoas" class="participantes-card__link">Vincular</a></p>
+  {% endif %}
+
+  {% if pagador_travado %}
+  <p class="hint-text">A despesa já foi lançada no Tricount; o pagador não muda mais.</p>
+  {% else %}
+  <p class="hint-text">Paga o total da compra no Tricount; não precisa participar da lista.</p>
+  {% endif %}
+</div>

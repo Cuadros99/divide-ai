@@ -12,6 +12,11 @@
 
 {% include "_rateio.html" %}
 
+{# Pagador da despesa no Tricount: fora do #rateio-container de propósito (ver o partial). #}
+{% if tricount_enabled %}
+{% include "_tricount_pagador.html" %}
+{% endif %}
+
 <div class="info-box" style="margin-top:4px">
   <strong>{{ icons.icon('sparkles', 16) }} Tudo certo?</strong>
   <p>Confira o valor de cada pessoa e conclua a lista quando terminar o rateio.</p>
